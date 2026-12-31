@@ -1,0 +1,349 @@
+	INCLUDE CRTINC.ASM
+CODE	SEGMENT BYTE PUBLIC
+	ASSUME CS:CODE,DS:DATA
+	EXTRN	ReadKey:FAR,BreakCheck:NEAR,GetCursor:NEAR,SetCursor:NEAR,Video:NEAR
+	PUBLIC	AssignCrt,WriteCrLf,WriteChar
+
+AssignCrt:
+	MOV	BX,SP
+	PUSH	DS
+	LDS	DI,SS:[BX+4]
+	MOV	[DI].fBufSize,128
+	MOV	[DI].fMode,fmClosed
+	LEA	AX,[DI].fBuffer
+	MOV	[DI].fOpenProc.WORD PTR 0,OFFSET CrtOpen
+	MOV	[DI].fOpenProc.WORD PTR 2,CS
+	MOV	[DI].fName,0
+	MOV	[DI].fBufPtr.WORD PTR 0,AX
+	MOV	[DI].fBufPtr.WORD PTR 2,DS
+	POP	DS
+	RETF	4
+
+CrtOpen:
+	MOV	BX,SP
+	PUSH	DS
+	LDS	DI,SS:[BX+4]
+	MOV	AX,OFFSET CrtRead
+	MOV	BX,OFFSET CrtReturn
+	MOV	CX,BX
+	CMP	[DI].fMode,fmInput
+	JE	@@1
+	MOV	[DI].fMode,fmOutput
+	MOV	AX,OFFSET CrtWrite
+	MOV	BX,AX
+@@1:	MOV	[DI].fInOutProc.WORD PTR 0,AX
+	MOV	[DI].fInOutProc.WORD PTR 2,CS
+	MOV	[DI].fCloseProc.WORD PTR 0,CX
+	MOV	[DI].fCloseProc.WORD PTR 2,CS
+	MOV	[DI].fFlushProc.WORD PTR 0,BX
+	MOV	[DI].fFlushProc.WORD PTR 2,CS
+	XOR	AX,AX
+	POP	DS
+	RETF	4
+
+CrtRead:
+	PUSH	BP
+	MOV	BP,SP
+	LES	DI,DWORD PTR [BP+6]
+	MOV	DX,ES:[DI].fBufSize
+	DEC	DX
+	DEC	DX
+	MOV	SI,ES:[DI].fBufPos
+	LES	DI,ES:[DI].fBufPtr
+	XOR	BX,BX
+@@1:	MOV	ScanCode,0
+	PUSH	CS
+	CALL	NEAR PTR ReadKey
+	MOV	CX,1
+	CMP	AL,bs
+	JE	@@2
+	CMP	AL,'S'-64
+	JE	@@2
+	CMP	AL,'D'-64
+	JE	@@3
+	DEC	CX
+	CMP	AL,esc_ch
+	JE	@@2
+	CMP	AL,'A'-64
+	JE	@@2
+	CMP	AL,'F'-64
+	JE	@@3
+	CMP	AL,eof
+	JE	@@4
+	CMP	AL,cr
+	JE	@@5
+	CMP	AL,' '
+	JB	@@1
+	CMP	BX,DX
+	JE	@@1
+	MOV	ES:[DI+BX],AL
+	INC	BX
+	CALL	WriteChar
+	CMP	BX,SI
+	JBE	@@1
+	MOV	SI,BX
+	JMP	SHORT @@1
+@@2:	OR	BX,BX
+	JE	@@1
+	MOV	AL,bs
+	CALL	WriteChar
+	MOV	AL,' '
+	CALL	WriteChar
+	MOV	AL,bs
+	CALL	WriteChar
+	DEC	BX
+	LOOP	@@2
+	JMP	SHORT @@1
+@@3:	CMP	BX,SI
+	JE	@@1
+	MOV	AL,ES:[DI+BX]
+	CMP	AL,' '
+	JB	@@1
+	CALL	WriteChar
+	INC	BX
+	LOOP	@@3
+	JMP	SHORT @@1
+@@4:	CMP	CheckEOF,0
+	JE	@@1
+	MOV	ES:[DI+BX],AL
+	INC	BX
+	JMP	SHORT @@6
+@@5:	CALL	WriteCrLf
+	MOV	WORD PTR ES:[DI+BX],cr+lf*256
+	INC	BX
+	INC	BX
+@@6:	LES	DI,DWORD PTR [BP+6]
+	XOR	AX,AX
+	MOV	ES:[DI].fBufPos,AX
+	MOV	ES:[DI].fBufEnd,BX
+	POP	BP
+	RETF	4
+
+CrtWrite:
+	MOV	BX,SP
+	LES	DI,SS:[BX+4]
+	MOV	CX,ES:[DI].fBufPos
+	SUB	ES:[DI].fBufPos,CX
+	JCXZ	@@3
+	LES	DI,ES:[DI].fBufPtr
+	CMP	DirectVideo,0
+	JNE	@@2
+@@1:	MOV	AL,ES:[DI]
+	CALL	WriteChar
+	INC	DI
+	LOOP	@@1
+	JMP	SHORT @@3
+@@2:	CALL	WriteString
+@@3:	CALL	BreakCheck
+	XOR	AX,AX
+	RETF	4
+
+CrtReturn:
+	XOR	AX,AX
+	RETF	4
+
+WriteCrLf:
+	MOV	AL,cr
+	CALL	WriteChar
+	MOV	AL,lf
+
+WriteChar:
+	PUSH	ES
+	PUSH	DX
+	PUSH	BX
+	PUSH	CX
+	PUSH	AX
+	CALL	GetCursor
+	POP	AX
+	CMP	AL,bell
+	JE	@@1
+	CMP	AL,bs
+	JE	@@2
+	CMP	AL,cr
+	JE	@@3
+	CMP	AL,lf
+	JE	@@4
+	MOV	AH,9
+	MOV	BL,TextAttr
+	XOR	BH,BH
+	MOV	CX,1
+	PUSH	DX
+	CALL	Video
+	POP	DX
+	INC	DL
+	CMP	DL,WindMax.X
+	JBE	@@5
+	MOV	DL,WindMin.X
+	JMP	SHORT @@4
+@@1:	MOV	AH,14
+	CALL	Video
+	JMP	SHORT @@5
+@@2:	CMP	DL,WindMin.X
+	JE	@@5
+	DEC	DL
+	JMP	SHORT @@5
+@@3:	MOV	DL,WindMin.X
+	JMP	SHORT @@5
+@@4:	CALL	LineFeed
+@@5:	CALL	SetCursor
+	POP	CX
+	POP	BX
+	POP	DX
+	POP	ES
+	RET
+
+LineFeed:
+	INC	DH
+	CMP	DH,WindMax.Y
+	JBE	@@1
+	DEC	DH
+	PUSH	DX
+	PUSH	CX
+	MOV	AX,6*256+1
+	MOV	BH,TextAttr
+	MOV	CX,WindMin
+	MOV	DX,WindMax
+	CALL	Video
+	POP	CX
+	POP	DX
+@@1:	RET
+
+DirectWrite:
+	CMP	SI,DI
+	JE	@@8
+	PUSH	CX
+	PUSH	DX
+	PUSH	DI
+	PUSH	DS
+	PUSH	ES
+	MOV	CX,DI
+	SUB	CX,SI
+	PUSH	DS
+	PUSH	DX
+	MOV	DX,Seg0040
+	MOV	DS,DX
+	POP	DX
+	MOV	AL,BH
+	MUL	DS:CrtWidth
+	XOR	BH,BH
+	ADD	AX,BX
+	SHL	AX,1
+	MOV	DI,AX
+	MOV	DX,DS:Addr6845
+	ADD	DX,6
+	CMP	DS:CrtMode,7
+	POP	DS
+	MOV	AX,SegB800
+	JNE	@@1
+	MOV	AX,SegB000
+@@1:	MOV	BL,CheckSnow
+	MOV	BH,TextAttr
+	PUSH	ES
+	POP	DS
+	MOV	ES,AX
+	CLD
+	OR	BL,BL
+	JNE	@@2
+	MOV	AH,BH
+@@6:	LODSB
+	STOSW
+	LOOP	@@6
+	JMP	SHORT @@7
+@@2:	LODSB
+	MOV	BL,AL
+@@3:	IN	AL,DX
+	TEST	AL,1
+	JNE	@@3
+	CLI
+@@4:	IN	AL,DX
+	TEST	AL,1
+	JE	@@4
+	MOV	AX,BX
+	STOSW
+	STI
+	LOOP	@@2
+@@7:	POP	ES
+	POP	DS
+	POP	DI
+	POP	DX
+	POP	CX
+@@8:	RET
+
+WriteString:
+	PUSH	DS
+	MOV	DX,Seg0040
+	MOV	DS,DX
+	MOV	BX,DS:Cursor
+	POP	DS
+	MOV	DX,BX
+	MOV	SI,DI
+@@1:	MOV	AL,ES:[DI]
+	CMP	AL,bell
+	JE	@@2
+	CMP	AL,bs
+	JE	@@3
+	CMP	AL,lf
+	JE	@@4
+	CMP	AL,cr
+	JE	@@5
+	INC	DI
+	INC	DL
+	CMP	DL,WindMax.X
+	JBE	@@8
+	CALL	DirectWrite
+	CALL	LineFeed
+	MOV	DL,WindMin.X
+	JMP	SHORT @@7
+@@2:	CALL	DirectWrite
+	PUSH	DX
+	PUSH	CX
+	MOV	AX,14*256+bell
+	CALL	Video
+	POP	CX
+	POP	DX
+	JMP	SHORT @@6
+@@3:	CALL	DirectWrite
+	CMP	DL,WindMin.X
+	JE	@@6
+	DEC	DL
+	JMP	SHORT @@6
+@@4:	CALL	DirectWrite
+	CALL	LineFeed
+	JMP	SHORT @@6
+@@5:	CALL	DirectWrite
+	MOV	DL,WindMin.X
+@@6:	INC	DI
+@@7:	MOV	SI,DI
+	MOV	BX,DX
+@@8:	LOOP	@@1
+	CALL	DirectWrite
+	PUSH	DS
+	PUSH	DX
+	MOV	DX,Seg0040
+	MOV	DS,DX
+	POP	DX
+	MOV	DS:Cursor,DX
+	MOV	AL,DH
+	MUL	DS:CrtWidth
+	XOR	DH,DH
+	ADD	AX,DX
+	MOV	CX,AX
+	MOV	DX,DS:Addr6845
+	MOV	AL,14
+	OUT	DX,AL
+	JMP	SHORT $+2
+	MOV	AL,CH
+	INC	DX
+	OUT	DX,AL
+	JMP	SHORT $+2
+	DEC	DX
+	MOV	AL,15
+	OUT	DX,AL
+	JMP	SHORT $+2
+	MOV	AL,CL
+	INC	DX
+	OUT	DX,AL
+	POP	DS
+	RET
+CODE	ENDS
+	END
