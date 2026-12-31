@@ -30,7 +30,7 @@ SRC = ROOT / "src"
 TOOLS = ROOT / "toolchain" / "bp701"
 BUILD = ROOT / "build"
 OUT = ROOT / "out"
-EMU2 = Path.home().joinpath("agent/dedos/tools/emu2/emu2")
+EMU2 = Path(os.environ.get('RETRO_WORKSPACE', '.')) / 'tools/emu2/emu2'
 ARCHIVE = Path.home().joinpath("Claude/ibw/bbs/doors/usurp021a.7z")
 ARCHIVE_SHA = "8b6f80d9dd845a167a6bc0abbb553e43db44ead4d1d183a9097cb6724570687f"
 
